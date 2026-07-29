@@ -28,8 +28,8 @@ opendiscord.events.get("onConfigLoad").listen((configs) => {
     configs.add(new api.ODJsonConfig("s3-transcripts:config", "config.json", "./plugins/s3-transcripts/"))
 })
 
-// Listen for transcript creation completion
-opendiscord.events.get("onTranscriptReady").listen(async (transcripts, ticket, channel, user) => {
+// Listen for ticket deletion to process S3 upload independently
+opendiscord.events.get("onTicketDelete").listen(async (ticket, user, channel, reason) => {
     try {
         const configManager = opendiscord.configs.get("s3-transcripts:config")
         const cfg = configManager.data
@@ -124,30 +124,18 @@ opendiscord.events.get("onTranscriptReady").listen(async (transcripts, ticket, c
             messages: transcriptMessages
         }
 
-        // Obtain HTML transcript
-        let htmlContent: string | null = null
-        if (historyRecord && historyRecord.transcriptUrl) {
-            try {
-                const response = await fetch(historyRecord.transcriptUrl)
-                if (response.ok) {
-                    htmlContent = await response.text()
-                }
-            } catch (e) {
-                opendiscord.log("S3 Transcripts Plugin: Failed to fetch remote HTML transcript, generating fallback.", "warning")
-            }
-        }
-
-        if (!htmlContent) {
-            // Generate fallback HTML string if remote URL was not available
-            htmlContent = renderFallbackHtml(infoJson)
-        }
+        // Render HTML transcript locally (no external requests)
+        const htmlContent = renderFallbackHtml(infoJson)
 
         // Determine S3 upload paths
-        const userFolderName = (creator?.username || creator?.displayName || user.username || user.displayName || user.id).toLowerCase().replace(/[^a-z0-9_-]/g, "_")
-        const ticketFolderName = channel.name.toLowerCase().replace(/[^a-z0-9_-]/g, "_")
+        const userId = creator?.id || user.id
+        // Extract numbers from channel name if available (e.g. ticket-4 -> 4) or fallback to channel ID
+        const ticketNumberMatch = channel.name.match(/\d+/)
+        const ticketIdOrNumber = ticketNumberMatch ? ticketNumberMatch[0] : channel.id
+        const ticketFolderName = `ticket_${ticketIdOrNumber}`
 
         let basePath = pathPattern
-            .replace("{user}", userFolderName)
+            .replace("{user}", userId)
             .replace("{ticket}", ticketFolderName)
 
         if (!basePath.endsWith("/")) basePath += "/"
