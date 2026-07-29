@@ -124,8 +124,7 @@ opendiscord.events.get("onTicketDelete").listen(async (ticket, user, channel, re
             messages: transcriptMessages
         }
 
-        // Render HTML transcript locally (no external requests)
-        const htmlContent = renderFallbackHtml(infoJson)
+
 
         // Determine S3 upload paths
         const userId = creator?.id || user.id
@@ -139,6 +138,70 @@ opendiscord.events.get("onTicketDelete").listen(async (ticket, user, channel, re
             .replace("{ticket}", ticketFolderName)
 
         if (!basePath.endsWith("/")) basePath += "/"
+
+        // Download attachments and upload to assets/ directory (Max 50MB total limit)
+        const MAX_TOTAL_BYTES = 50 * 1024 * 1024 // 50MB
+        let totalUploadedBytes = 0
+        let attachmentsSaved = 0
+        let attachmentsSkipped = 0
+
+        const processedMessages = await Promise.all(transcriptMessages.map(async (m: any) => {
+            const rawMsg = m.message || m.rawMessage || m
+            const rawAttachments = rawMsg.attachments ? Array.from(rawMsg.attachments.values()) : (m.files || [])
+            const updatedAttachments: any[] = []
+
+            for (const att of rawAttachments) {
+                const attUrl = att.url || att.proxyURL
+                const attName = att.name || att.filename || "file"
+                const attSize = att.size || 0
+
+                if (attUrl && totalUploadedBytes + attSize <= MAX_TOTAL_BYTES) {
+                    try {
+                        const res = await fetch(attUrl)
+                        if (res.ok) {
+                            const arrayBuffer = await res.arrayBuffer()
+                            const buffer = Buffer.from(arrayBuffer)
+                            const assetKey = `${basePath}assets/${attName}`
+
+                            await s3Client.send(new PutObjectCommand({
+                                Bucket: bucket,
+                                Key: assetKey,
+                                Body: buffer,
+                                ContentType: res.headers.get("content-type") || "application/octet-stream"
+                            }))
+
+                            totalUploadedBytes += buffer.length
+                            attachmentsSaved++
+                            updatedAttachments.push({
+                                ...att,
+                                url: `./assets/${attName}`,
+                                proxyURL: `./assets/${attName}`
+                            })
+                            continue
+                        }
+                    } catch (e) {
+                        opendiscord.log(`S3 Transcripts Plugin: Failed to download/upload attachment ${attName}`, "warning")
+                    }
+                }
+
+                if (attUrl && attSize > 0 && totalUploadedBytes + attSize > MAX_TOTAL_BYTES) {
+                    attachmentsSkipped++
+                }
+                updatedAttachments.push(att)
+            }
+
+            return {
+                ...m,
+                files: updatedAttachments,
+                rawMessage: {
+                    ...rawMsg,
+                    attachments: updatedAttachments
+                }
+            }
+        }))
+
+        // Render HTML transcript with updated attachment links and header stats
+        const htmlContent = renderFallbackHtml(infoJson, processedMessages, attachmentsSaved, attachmentsSkipped)
 
         const htmlKey = `${basePath}transcript.html`
         const jsonKey = `${basePath}transcript.json`
@@ -155,7 +218,7 @@ opendiscord.events.get("onTicketDelete").listen(async (ticket, user, channel, re
         await s3Client.send(new PutObjectCommand({
             Bucket: bucket,
             Key: jsonKey,
-            Body: JSON.stringify(infoJson, null, 2),
+            Body: JSON.stringify({ ...infoJson, messages: processedMessages }, null, 2),
             ContentType: "application/json; charset=utf-8"
         }))
 
@@ -169,7 +232,7 @@ opendiscord.events.get("onTicketDelete").listen(async (ticket, user, channel, re
     }
 })
 
-function renderFallbackHtml(info: any): string {
+function renderFallbackHtml(info: any, messagesOverride?: any[], attachmentsSaved: number = 0, attachmentsSkipped: number = 0): string {
     const fs = require("fs")
     const path = require("path")
 
@@ -183,7 +246,7 @@ function renderFallbackHtml(info: any): string {
 
     const ticketName = info.ticket.name || "Ticket Transcript"
     const guildName = info.ticket.guild.name || "Discord Server"
-    const messages = info.messages || []
+    const messages = messagesOverride || info.messages || []
 
     const channelB64 = Buffer.from(JSON.stringify({ name: ticketName, id: info.ticket.id })).toString("base64")
     const serverB64 = Buffer.from(JSON.stringify({ name: guildName, id: info.ticket.guild.id })).toString("base64")
@@ -235,8 +298,8 @@ function renderFallbackHtml(info: any): string {
     Server: ${guildName} (${info.ticket.guild.id})
     Channel: ${ticketName} (${info.ticket.id})
     Messages: ${messages.length}
-    Attachments Saved: 0
-    Attachments Skipped: 0
+    Attachments Saved: ${attachmentsSaved}
+    Attachments Skipped: ${attachmentsSkipped}
     
 <User-Info>
 
