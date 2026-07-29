@@ -170,73 +170,78 @@ opendiscord.events.get("onTicketDelete").listen(async (ticket, user, channel, re
 })
 
 function renderFallbackHtml(info: any): string {
+    const fs = require("fs")
+    const path = require("path")
+
+    let bundleJs = ""
+    try {
+        const bundlePath = path.join(__dirname, "transcript.bundle.min.obv.js")
+        if (fs.existsSync(bundlePath)) {
+            bundleJs = fs.readFileSync(bundlePath, "utf8")
+        }
+    } catch (e) {}
+
     const ticketName = info.ticket.name || "Ticket Transcript"
     const guildName = info.ticket.guild.name || "Discord Server"
     const messages = info.messages || []
 
-    const messageItemsHtml = messages.map((m: any) => {
-        const authorName = m.author?.displayname || m.author?.username || "User"
-        const authorPfp = m.author?.pfp || "https://cdn.discordapp.com/embed/avatars/0.png"
-        const content = m.content || ""
-        const timestamp = m.timestamp ? new Date(m.timestamp).toLocaleString() : ""
+    const channelB64 = Buffer.from(JSON.stringify({ name: ticketName, id: info.ticket.id })).toString("base64")
+    const serverB64 = Buffer.from(JSON.stringify({ name: guildName, id: info.ticket.guild.id })).toString("base64")
 
-        let attachmentsHtml = ""
-        if (m.files && Array.isArray(m.files)) {
-            attachmentsHtml = m.files.map((f: any) => `<div class="attachment"><a href="${f.url}" target="_blank">📎 ${f.name} (${f.size} ${f.unit})</a></div>`).join("")
+    const formattedMessages = messages.map((m: any) => {
+        const rawMsg = m.message || m.rawMessage || m
+        const authorId = rawMsg.author?.id || m.author?.id || "0"
+        const authorUsername = rawMsg.author?.username || m.author?.username || "User"
+        const authorNick = rawMsg.author?.displayName || rawMsg.member?.nickname || authorUsername
+        const authorTag = rawMsg.author?.discriminator || "0"
+        const authorAvatar = rawMsg.author?.avatar || m.author?.avatar || ""
+
+        // Build discordData mapping for author metadata lookups in Ticket Tool bundle
+        const discordData: Record<string, any> = {}
+        if (authorId !== "0") {
+            discordData[authorId] = {
+                name: authorUsername,
+                tag: authorTag,
+                nick: authorNick,
+                avatar: authorAvatar
+            }
         }
 
-        return `
-            <div class="message">
-                <img class="avatar" src="${authorPfp}" alt="${authorName}" />
-                <div class="message-body">
-                    <div class="header">
-                        <span class="author">${escapeHtml(authorName)}</span>
-                        <span class="timestamp">${escapeHtml(timestamp)}</span>
-                    </div>
-                    <div class="content">${escapeHtml(content)}</div>
-                    ${attachmentsHtml}
-                </div>
-            </div>
-        `
-    }).join("\n")
+        return {
+            id: rawMsg.id || String(Date.now()),
+            user_id: authorId,
+            username: authorUsername,
+            nick: authorNick,
+            tag: authorTag,
+            avatar: authorAvatar,
+            bot: rawMsg.author?.bot ?? m.author?.bot ?? false,
+            content: rawMsg.content ?? m.content ?? "",
+            attachments: (rawMsg.attachments ? Array.from(rawMsg.attachments.values()) : m.files) || [],
+            embeds: rawMsg.embeds || m.embeds || [],
+            components: rawMsg.components || m.components || [],
+            reactions: rawMsg.reactions || [],
+            discordData: discordData,
+            created: rawMsg.createdTimestamp || m.timestamp || Date.now(),
+            edited: rawMsg.editedTimestamp || null
+        }
+    })
+    const messagesB64 = Buffer.from(JSON.stringify(formattedMessages)).toString("base64")
 
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${escapeHtml(ticketName)} - ${escapeHtml(guildName)}</title>
-    <style>
-        body { background-color: #313338; color: #dbdee1; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 20px; }
-        .container { max-width: 900px; margin: 0 auto; background: #2b2d31; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }
-        .top-header { background: #1e1f22; padding: 20px; border-bottom: 2px solid #5865f2; }
-        .top-header h1 { margin: 0 0 5px 0; color: #ffffff; font-size: 24px; }
-        .top-header p { margin: 0; color: #949ba4; font-size: 14px; }
-        .messages { padding: 20px; }
-        .message { display: flex; margin-bottom: 16px; }
-        .avatar { width: 40px; height: 40px; border-radius: 50%; margin-right: 16px; }
-        .message-body { flex: 1; }
-        .header { margin-bottom: 4px; }
-        .author { font-weight: bold; color: #f2f3f5; margin-right: 8px; }
-        .timestamp { font-size: 12px; color: #949ba4; }
-        .content { color: #dbdee1; white-space: pre-wrap; word-break: break-word; line-height: 1.4; }
-        .attachment { margin-top: 6px; font-size: 13px; }
-        .attachment a { color: #00a8fc; text-decoration: none; }
-        .attachment a:hover { text-decoration: underline; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="top-header">
-            <h1>${escapeHtml(ticketName)}</h1>
-            <p>Server: ${escapeHtml(guildName)} | Messages: ${messages.length}</p>
-        </div>
-        <div class="messages">
-            ${messageItemsHtml}
-        </div>
-    </div>
-</body>
-</html>`
+    const scriptBlock = bundleJs
+        ? `<script type="text/javascript">${bundleJs}</script>`
+        : `<script src="https://tickettool.xyz/transcript/transcript.bundle.min.obv.js"></script>`
+
+    return `<Server-Info>
+    Server: ${guildName} (${info.ticket.guild.id})
+    Channel: ${ticketName} (${info.ticket.id})
+    Messages: ${messages.length}
+    Attachments Saved: 0
+    Attachments Skipped: 0
+    
+<User-Info>
+
+<Base-Transcript>
+    ${scriptBlock}<script type="text/javascript">let channel = "${channelB64}";let server = "${serverB64}";let messages = "${messagesB64}";window.Convert(messages, channel, server)</script>`
 }
 
 function escapeHtml(str: string): string {
