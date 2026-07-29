@@ -1,0 +1,10 @@
+{
+    "enabled": true,
+    "region": "us-east-1",
+    "endpoint": "",
+    "bucket": "",
+    "accessKeyId": "",
+    "secretAccessKey": "",
+    "forcePathStyle": false,
+    "pathPattern": "transcripts/{user}/{ticket}/"
+}

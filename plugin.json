@@ -1,0 +1,25 @@
+{
+    "name":"S3 Transcripts",
+    "id":"s3-transcripts",
+    "version":"1.0.0",
+    "startFile":"index.ts",
+    "supportedVersions":["OTv4.2.x"],
+
+    "enabled":true,
+    "priority":0,
+    "events":[],
+
+    "npmDependencies":["@aws-sdk/client-s3"],
+    "requiredPlugins":[],
+    "incompatiblePlugins":[],
+
+    "details":{
+        "author":"Open Ticket",
+        "contributors":[],
+        "shortDescription":"Automatically upload ticket HTML and JSON transcripts to S3 storage upon ticket deletion.",
+        "longDescription":"Automatically upload ticket HTML and JSON transcripts to S3 storage upon ticket deletion with Docker support.",
+        "imageUrl":"",
+        "projectUrl":"",
+        "tags":["transcripts","s3","aws","minio","backup"]
+    }
+}
